@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kho Biohermes Việt Nam</title>
+    
+    <!-- 1. Thư viện React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- 2. Thư viện Babel để dịch mã JSX ngay trên trình duyệt -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- 3. Tailwind CSS cho giao diện đẹp -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 4. FontAwesome cho icon -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f3f4f6; }
+        .btn-loading { opacity: 0.7; pointer-events: none; }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+        @media print { .no-print { display: none; } }
+        th.sortable { cursor: pointer; user-select: none; transition: background-color 0.2s; }
+        th.sortable:hover { background-color: #e5e7eb; }
+        input[type=checkbox] { cursor: pointer; width: 16px; height: 16px; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useRef } = React;
+
+        // --- HELPER: ĐỊNH DẠNG TIỀN & NGÀY ---
+        const formatCurrency = (amount, currency = 'VND') => {
+            if (amount === undefined || amount === null) return '0';
+            const options = { 
+                style: 'currency', 
+                currency: currency,
+                maximumFractionDigits: 2,
+                minimumFractionDigits: 0
+            };
+            if (currency === 'USD') return new Intl.NumberFormat('en-US', options).format(amount);
+            return new Intl.NumberFormat('vi-VN', options).format(amount);
+        };
+        
+        const formatDateDisplay = (dateStr) => {
+            if (!dateStr) return 'N/A';
+            try {
+                const [year, month, day] = dateStr.split('-');
+                if (year && month && day) return `${day}/${month}/${year}`;
+                return dateStr;
+            } catch (e) {
+                return dateStr;
+            }
+        };
+
+        const StatCard = ({ iconClass, title, value, color }) => (
+            <div className={`p-4 rounded-lg border ${color} bg-white border-opacity-50 flex items-center justify-between shadow-sm transition-transform hover:scale-105`}>
+                <div>
+                    <p className="text-sm font-medium text-gray-600">{title}</p>
+                    <p className="text-2xl font-bold mt-1 text-gray-900">{value}</p>
+                </div>
+                <div className="p-3 rounded-full bg-gray-50 text-xl text-gray-600">
+                    <i className={iconClass}></i>
+                </div>
+            </div>
+        );
+
+        const TabButton = ({ active, onClick, label }) => (
+            <button 
+                onClick={onClick} 
+                className={`px-4 py-2 rounded-md font-medium transition-colors ${active ? 'bg-blue-600 text-white shadow-md' : 'bg-white text-gray-600 hover:bg-gray-100 border border-transparent hover:border-gray-300'}`}
+            >
+                {label}
+            </button>
+        );
+
+        const InventoryApp = () => {
+            const [inventory, setInventory] = useState(() => {
+                const saved = localStorage.getItem('inventoryData');
+                return saved ? JSON.parse(saved) : [];
+            });
+
+            const [transactions, setTransactions] = useState(() => {
+                const saved = localStorage.getItem('transactionHistory');
+                return saved ? JSON.parse(saved) : [];
+            });
+
+            const [invoices, setInvoices] = useState(() => {
+                const saved = localStorage.getItem('invoiceHistory');
+                return saved ? JSON.parse(saved) : [];
+            });
+
+            const [activeTab, setActiveTab] = useState('inventory'); 
+            const [searchTerm, setSearchTerm] = useState('');
+            const [categoryFilter, setCategoryFilter] = useState(''); 
+            const [sortConfig, setSortConfig] = useState({ key: 'name', direction: 'ascending' }); 
+            
+            const [isProductModalOpen, setIsProductModalOpen] = useState(false);
+            const [editingItem, setEditingItem] = useState(null);
+            const [productForm, setProductForm] = useState({ code: '', model: '', name: '', category: '', unit: '', minStock: '' });
+
+            const [viewBatchesItem, setViewBatchesItem] = useState(null);
+            const [editingBatchId, setEditingBatchId] = useState(null); 
+            const [editingBatchData, setEditingBatchData] = useState({}); 
+
+            const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
+            const [batchType, setBatchType] = useState('in'); 
+            const [batchCart, setBatchCart] = useState([]); 
+            const [batchInfo, setBatchInfo] = useState({ partner: '', taxCode: '', note: '', invoiceCode: '', currency: 'VND' });
+            const [batchSearchTerm, setBatchSearchTerm] = useState('');
+
+            const [selectedInvoice, setSelectedInvoice] = useState(null);
+            
+            const [invoiceExportOptions, setInvoiceExportOptions] = useState({
+                model: true,
+                code: true, 
+                batchName: true, 
+                sn: true,
+                nsx: true,
+                hsd: true
+            });
+
+            const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+            const [exportSelection, setExportSelection] = useState({}); 
+            const [exportCategoryFilter, setExportCategoryFilter] = useState(''); 
+            
+            const fileInputRef = useRef(null);
+
+            useEffect(() => { localStorage.setItem('inventoryData', JSON.stringify(inventory)); }, [inventory]);
+            useEffect(() => { localStorage.setItem('transactionHistory', JSON.stringify(transactions)); }, [transactions]);
+            useEffect(() => { localStorage.setItem('invoiceHistory', JSON.stringify(invoices)); }, [invoices]);
+
+            const categories = useMemo(() => [...new Set(inventory.map(item => item.category))].filter(Boolean), [inventory]);
+
+            const generateInvoiceCode = (type) => {
+                const prefix = type === 'in' ? 'NK-2025' : 'XK-2025';
+                const timestamp = Date.now().toString().slice(-6);
+                return `${prefix}/${timestamp}`;
+            };
+
+            const generateBatchName = (prefix = '') => {
+                const d = new Date();
+                const day = String(d.getDate()).padStart(2, '0');
+                const month = String(d.getMonth() + 1).padStart(2, '0');
+                return prefix ? `${prefix}_${day}_${month}` : `${day}_${month}`;
+            };
+
+            const calculateTotalStock = (item) => item.batches ? item.batches.reduce((sum, batch) => sum + batch.quantity, 0) : 0;
+
+            const getNearestExpiryDate = (item) => {
+                if (!item.batches || item.batches.length === 0) return null;
+                const activeBatches = item.batches.filter(b => b.quantity > 0 && b.hsd);
+                if (activeBatches.length === 0) return null;
+                const sorted = [...activeBatches].sort((a, b) => new Date(a.hsd) - new Date(b.hsd));
+                return formatDateDisplay(sorted[0]?.hsd);
+            };
+
+            const handleBackupData = () => {
+                const data = { inventoryData: inventory, invoiceHistory: invoices, transactionHistory: transactions };
+                const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                const d = new Date();
+                link.download = `Biohermes_Backup_${d.getDate()}_${d.getMonth()+1}.json`;
+                link.click();
+            };
+
+            const handleFileChange = (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const data = JSON.parse(e.target.result);
+                        if (confirm("Hành động khôi phục sẽ ghi đè toàn bộ dữ liệu hiện tại. Bạn có chắc chắn muốn tiếp tục không?")) {
+                            let count = 0;
+                            if (data.inventoryData) { setInventory(data.inventoryData); count++; }
+                            if (data.invoiceHistory) { setInvoices(data.invoiceHistory); count++; }
+                            if (data.transactionHistory) { setTransactions(data.transactionHistory); count++; }
+                            if (count > 0) alert("Khôi phục dữ liệu thành công!");
+                            else alert("File không chứa dữ liệu hợp lệ.");
+                        }
+                    } catch (error) { alert("Lỗi: File không đúng định dạng."); }
+                    event.target.value = '';
+                };
+                reader.readAsText(file);
+            };
+
+            const handleSort = (key) => {
+                setSortConfig({ key, direction: sortConfig.key === key && sortConfig.direction === 'ascending' ? 'descending' : 'ascending' });
+            };
+
+            const filteredAndSortedInventory = useMemo(() => {
+                let items = inventory.filter(i => {
+                    const matchesSearch = i.name.toLowerCase().includes(searchTerm.toLowerCase()) || i.code.toLowerCase().includes(searchTerm.toLowerCase()) || (i.model && i.model.toLowerCase().includes(searchTerm.toLowerCase()));
+                    return matchesSearch && (categoryFilter === '' || i.category === categoryFilter);
+                });
+                if (sortConfig.key) {
+                    items.sort((a, b) => {
+                        let aV = sortConfig.key === 'stock' ? calculateTotalStock(a) : (a[sortConfig.key] || '').toString().toLowerCase();
+                        let bV = sortConfig.key === 'stock' ? calculateTotalStock(b) : (b[sortConfig.key] || '').toString().toLowerCase();
+                        if (aV < bV) return sortConfig.direction === 'ascending' ? -1 : 1;
+                        if (aV > bV) return sortConfig.direction === 'ascending' ? 1 : -1;
+                        return 0;
+                    });
+                }
+                return items;
+            }, [inventory, searchTerm, categoryFilter, sortConfig]);
+
+            const getSortIcon = (name) => {
+                if (sortConfig.key !== name) return <i className="fa-solid fa-sort text-gray-300 ml-1"></i>;
+                return sortConfig.direction === 'ascending' ? <i className="fa-solid fa-sort-up text-blue-600 ml-1"></i> : <i className="fa-solid fa-sort-down text-blue-600 ml-1"></i>;
+            };
+
+            const filteredExportItems = useMemo(() => {
+                return inventory.flatMap(item => 
+                    item.batches.map(batch => ({ ...item, batchDetails: batch }))
+                ).filter(row => exportCategoryFilter === '' || row.category === exportCategoryFilter);
+            }, [inventory, exportCategoryFilter]);
+
+            const deductStockFEFO = (product, quantityToDeduct) => {
+                let remaining = quantityToDeduct;
+                let sortedBatches = [...product.batches].sort((a, b) => (a.hsd || '9999-12-31') > (b.hsd || '9999-12-31') ? 1 : -1);
+                let consumed = []; 
+                let newBatches = sortedBatches.map(batch => {
+                    if (remaining <= 0) return batch;
+                    let take = Math.min(batch.quantity, remaining);
+                    remaining -= take;
+                    if (take > 0) consumed.push({ ...batch, quantityTaken: take });
+                    return { ...batch, quantity: batch.quantity - take };
+                }).filter(b => b.quantity > 0);
+                return { newBatches, remaining, consumed };
+            };
+
+            const handleSaveBatch = () => {
+                const updatedBatches = viewBatchesItem.batches.map(b => b.id === editingBatchId ? { ...editingBatchData, quantity: parseInt(editingBatchData.quantity), importPrice: parseFloat(editingBatchData.importPrice) } : b);
+                setInventory(inventory.map(item => item.id === viewBatchesItem.id ? { ...item, batches: updatedBatches } : item));
+                setViewBatchesItem({ ...viewBatchesItem, batches: updatedBatches });
+                setEditingBatchId(null);
+            };
+
+            const handleProductSubmit = (e) => {
+                e.preventDefault();
+                const newItem = { ...productForm, id: editingItem ? editingItem.id : Date.now(), minStock: parseInt(productForm.minStock) || 0, batches: editingItem ? editingItem.batches : [] };
+                setInventory(editingItem ? inventory.map(item => item.id === editingItem.id ? newItem : item) : [...inventory, newItem]);
+                setIsProductModalOpen(false);
+            };
+
+            const openBatchModal = (type) => { 
+                setBatchType(type); 
+                setBatchCart([]); 
+                setBatchInfo({ partner: '', taxCode: '', note: '', invoiceCode: generateInvoiceCode(type), currency: 'VND' }); 
+                setIsBatchModalOpen(true); 
+            };
+            
+            const addToBatchCart = (item) => { 
+                const today = new Date().toISOString().split('T')[0]; 
+                setBatchCart([...batchCart, { 
+                    ...item, quantity: 1, transactionPrice: 0, batchName: '', sn: '', 
+                    snsList: [{ sn: '', nsx: today, hsd: '' }], nsx: today, hsd: '', 
+                    noExpiry: false, hasLot: true, hasSn: false, sameSn: false 
+                }]); 
+            };
+            
+            const updateBatchItem = (index, field, value) => { 
+                const updatedCart = [...batchCart]; 
+                updatedCart[index][field] = value;
+                if (field === 'quantity') {
+                    const qty = parseInt(value) || 0;
+                    const list = updatedCart[index].snsList || [];
+                    if (qty > list.length) {
+                         const added = Array.from({ length: qty - list.length }, () => ({ sn: '', nsx: updatedCart[index].nsx, hsd: updatedCart[index].hsd }));
+                         updatedCart[index].snsList = [...list, ...added];
+                    } else updatedCart[index].snsList = list.slice(0, qty);
+                }
+                setBatchCart(updatedCart); 
+            };
+
+            const handleBatchSubmit = () => {
+                if (batchCart.length === 0) return alert("Vui lòng chọn ít nhất một sản phẩm!");
+                let updatedInv = [...inventory];
+                let finalItems = [];
+                let total = 0;
+                for (let c of batchCart) {
+                    const idx = updatedInv.findIndex(i => i.id === c.id);
+                    if (idx === -1) continue;
+                    let product = { ...updatedInv[idx] };
+                    const qty = parseInt(c.quantity);
+                    const price = parseFloat(c.transactionPrice) || 0;
+                    const lot = c.hasLot ? (c.batchName || generateBatchName(c.code)) : '';
+                    if (batchType === 'in') {
+                        if (c.hasSn) {
+                            for (let k = 0; k < (c.sameSn ? 1 : qty); k++) {
+                                const d = c.snsList[k];
+                                const snVal = d.sn.trim();
+                                const rowQty = c.sameSn ? qty : 1;
+                                product.batches.push({ id: Date.now() + Math.random(), name: lot, sn: snVal, quantity: rowQty, importPrice: price, nsx: c.nsx, hsd: c.noExpiry ? '' : c.hsd });
+                                finalItems.push({ ...c, quantity: rowQty, price, total: rowQty * price, batchName: lot, sn: snVal, hsd: c.noExpiry ? '' : c.hsd, nsx: c.nsx });
+                            }
+                        } else {
+                            product.batches.push({ id: Date.now() + Math.random(), name: lot, sn: '', quantity: qty, importPrice: price, nsx: c.nsx, hsd: c.noExpiry ? '' : c.hsd });
+                            finalItems.push({ ...c, quantity: qty, price, total: qty * price, batchName: lot, sn: '', hsd: c.noExpiry ? '' : c.hsd, nsx: c.nsx });
+                        }
+                    } else {
+                        const res = deductStockFEFO(product, qty);
+                        product.batches = res.newBatches;
+                        res.consumed.forEach(b => finalItems.push({ ...c, quantity: b.quantityTaken, price, total: b.quantityTaken * price, batchName: b.name, sn: b.sn, hsd: b.hsd, nsx: b.nsx }));
+                    }
+                    updatedInv[idx] = product;
+                    total += qty * price;
+                }
+                setInventory(updatedInv);
+                const inv = { id: Date.now(), code: batchInfo.invoiceCode, type: batchType, date: new Date().toISOString(), partner: batchInfo.partner, taxCode: batchInfo.taxCode, items: finalItems, totalAmount: total, note: batchInfo.note, currency: batchInfo.currency };
+                setInvoices([inv, ...invoices]);
+                setIsBatchModalOpen(false);
+                if (confirm("Lập phiếu thành công! Bạn có muốn xem phiếu ngay không?")) setSelectedInvoice(inv);
+            };
+
+            const toggleExportSelection = (key) => setExportSelection(prev => ({...prev, [key]: !prev[key]}));
+            const toggleAllExportSelection = (e) => {
+                const checked = e.target.checked;
+                const next = { ...exportSelection };
+                filteredExportItems.forEach(r => next[`${r.id}_${r.batchDetails.id}`] = checked);
+                setExportSelection(next);
+            };
+
+            const handleExportInventory = () => {
+                const selected = [];
+                inventory.forEach(item => {
+                    item.batches.forEach(batch => {
+                        if (exportSelection[`${item.id}_${batch.id}`]) selected.push({ ...item, batchDetails: batch });
+                    });
+                });
+                if (selected.length === 0) return alert("Vui lòng chọn ít nhất một mục để xuất!");
+                const grouped = [];
+                selected.forEach(curr => {
+                    const existing = grouped.find(g => g.id === curr.id && g.batchDetails.name === curr.batchDetails.name);
+                    if (existing) {
+                        existing.batchDetails.quantity += curr.batchDetails.quantity;
+                        if (curr.batchDetails.sn && !existing.batchDetails.sn.includes(curr.batchDetails.sn)) existing.batchDetails.sn += `, ${curr.batchDetails.sn}`;
+                    } else grouped.push(JSON.parse(JSON.stringify(curr)));
+                });
+                exportInventoryToWord(grouped);
+            };
+
+            const exportInventoryToWord = (items) => {
+                const d = new Date();
+                const day = String(d.getDate()).padStart(2, '0');
+                const month = String(d.getMonth() + 1).padStart(2, '0');
+                const year = d.getFullYear();
+                
+                const dStr = `Ngày ${day} tháng ${month} năm ${year}`;
+                const dStrCN = `${year}年${month}月${day}日`;
+                
+                let tableRows = items.map((item, idx) => `<tr>
+                    <td style="text-align: center;">${idx + 1}</td>
+                    <td style="font-weight: bold;">${item.name}</td>
+                    <td style="text-align: center;">${item.model || ''}</td>
+                    <td style="text-align: center;">${item.code}</td>
+                    <td style="text-align: center;">${item.unit}</td>
+                    <td style="text-align: center;">${item.batchDetails.name || 'N/A'}</td>
+                    <td style="text-align: center;">${item.batchDetails.sn || '-'}</td>
+                    <td style="text-align: center;">${formatDateDisplay(item.batchDetails.nsx)}</td>
+                    <td style="text-align: center;">${formatDateDisplay(item.batchDetails.hsd)}</td>
+                    <td style="text-align: right; font-weight: bold;">${item.batchDetails.quantity}</td>
+                </tr>`).join('');
+                
+                const html = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset="utf-8"><style>body { font-family: 'Times New Roman', serif; font-size: 11pt; } table { width: 100%; border-collapse: collapse; } th, td { border: 1px solid black; padding: 5px; font-size: 11pt; }</style></head><body>
+                    <h2 style="text-align:center;">Báo cáo tồn kho<br><span style="font-size:12pt; font-weight:normal;">库存报告</span></h2>
+                    <p style="text-align:center;">${dStr} / ${dStrCN}</p>
+                    <table><tr style="background-color: #f0f0f0; font-weight: bold; text-align: center;"><th>STT</th><th>Tên hàng hóa</th><th>MODEL</th><th>REF</th><th>ĐVT</th><th>LOT</th><th>SN</th><th>NSX</th><th>HSD</th><th>Số lượng</th></tr>${tableRows}</table>
+                    <br><table style="border:none; width: 100%; text-align: center;"><tr><td style="border:none;"><b>Người lập biểu</b><br>制表人</td><td style="border:none;"><b>Thủ kho</b><br>仓库管理员</td></tr></table></body></html>`;
+                const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                // CẬP NHẬT: Tên file theo định dạng Ton_kho_Ngày-Tháng-Năm
+                link.download = `Ton_kho_${day}-${month}-${year}.doc`;
+                link.click();
+            };
+
+            const exportToWord = (invoice, options) => {
+                const title = invoice.type === 'in' ? 'Phiếu nhập kho' : 'Phiếu xuất kho';
+                let headers = '';
+                if (options.model) headers += '<th>MODEL</th>';
+                if (options.code) headers += '<th>REF</th>';
+                if (options.batchName) headers += '<th>LOT</th>';
+                if (options.sn) headers += '<th>SN</th>';
+                const rows = invoice.items.map((i, idx) => `<tr>
+                    <td style="text-align:center;">${idx+1}</td><td>${i.name}</td>
+                    ${options.model ? `<td>${i.model||''}</td>` : ''}
+                    ${options.code ? `<td>${i.code}</td>` : ''}
+                    ${options.batchName ? `<td>${i.batchName||''}</td>` : ''}
+                    ${options.sn ? `<td>${i.sn||''}</td>` : ''}
+                    <td style="text-align:center;">${i.unit}</td><td style="text-align:right;">${i.quantity}</td>
+                    <td style="text-align:right;">${formatCurrency(i.price, invoice.currency)}</td>
+                    <td style="text-align:right;">${formatCurrency(i.total, invoice.currency)}</td>
+                </tr>`).join('');
+                const html = `<html><head><meta charset="utf-8"><style>body { font-family: 'Times New Roman', serif; font-size: 11pt; } table { width: 100%; border-collapse: collapse; } th, td { border: 1px solid black; padding: 5px; font-size: 11pt; }</style></head><body>
+                    <h2 style="text-align:center;">${title}</h2>
+                    <p>Số phiếu: ${invoice.code} | Đối tác: ${invoice.partner}</p>
+                    <table><tr style="background-color:#eee; text-align:center;"><th>STT</th><th>Tên hàng</th>${headers}<th>ĐVT</th><th>SL</th><th>Giá</th><th>Tổng</th></tr>
+                    ${rows}<tr><td colspan="${4 + (options.model?1:0) + (options.code?1:0) + (options.batchName?1:0) + (options.sn?1:0)}" style="text-align:right;"><b>Tổng cộng:</b></td><td style="text-align:right;"><b>${formatCurrency(invoice.totalAmount, invoice.currency)}</b></td></tr></table>
+                </body></html>`;
+                const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = `Phieu_${invoice.code}.doc`;
+                link.click();
+            };
+
+            return (
+                <div className="min-h-screen p-4 md:p-8 max-w-7xl mx-auto">
+                    {/* HEADER */}
+                    <div className="mb-8">
+                        <div className="flex justify-between items-center mb-6">
+                            <div>
+                                <h1 className="text-3xl font-bold text-gray-800">Kho Biohermes Việt Nam</h1>
+                                <div className="text-sm text-gray-500 mt-1 flex gap-3">
+                                     <button onClick={handleBackupData} className="hover:text-blue-600 underline"><i className="fa-solid fa-download"></i> Sao lưu dữ liệu</button>
+                                     <button onClick={() => fileInputRef.current.click()} className="hover:text-blue-600 underline"><i className="fa-solid fa-upload"></i> Khôi phục dữ liệu</button>
+                                     <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept=".json" />
+                                </div>
+                            </div>
+                            <div className="flex gap-2">
+                                <button onClick={() => openBatchModal('in')} className="bg-blue-600 text-white px-4 py-2 rounded shadow hover:bg-blue-700">Nhập kho</button>
+                                <button onClick={() => openBatchModal('out')} className="bg-orange-600 text-white px-4 py-2 rounded shadow hover:bg-orange-700">Xuất kho</button>
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <StatCard iconClass="fa-solid fa-box" title="Tổng tồn kho" value={inventory.reduce((s, i) => s + calculateTotalStock(i), 0)} color="border-blue-200" />
+                            <StatCard iconClass="fa-solid fa-layer-group" title="Số mặt hàng" value={inventory.length} color="border-purple-200" />
+                        </div>
+                    </div>
+
+                    {/* TABS */}
+                    <div className="bg-white rounded-lg shadow p-4 mb-6 flex flex-wrap gap-4 items-center border border-gray-200">
+                        <TabButton active={activeTab === 'inventory'} onClick={() => setActiveTab('inventory')} label="Danh sách hàng hóa" />
+                        <TabButton active={activeTab === 'invoices'} onClick={() => setActiveTab('invoices')} label="Lịch sử hóa đơn" />
+                        <div className="flex-grow flex justify-end gap-2">
+                            <input type="text" placeholder="Tìm kiếm..." className="border rounded px-3 py-2 text-sm w-48 md:w-64" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />
+                            {activeTab === 'inventory' && (
+                                <>
+                                    <button onClick={() => { setEditingItem(null); setProductForm({ code: '', model: '', name: '', category: 'Tổng hợp', unit: 'Cái', minStock: 10 }); setIsProductModalOpen(true); }} className="bg-green-600 text-white px-3 py-2 rounded text-sm"><i className="fa-solid fa-plus"></i> Thêm mới</button>
+                                    <button onClick={() => setIsExportModalOpen(true)} className="bg-purple-600 text-white px-3 py-2 rounded text-sm"><i className="fa-solid fa-file-word"></i> Xuất báo cáo</button>
+                                </>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="bg-white rounded-lg shadow overflow-hidden border border-gray-200">
+                        {activeTab === 'inventory' ? (
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-sm">
+                                    <thead className="bg-gray-100 font-bold text-gray-600 uppercase">
+                                        <tr>
+                                            <th className="p-4 w-12 text-center">STT</th>
+                                            <th className="p-4 sortable" onClick={() => handleSort('code')}>REF {getSortIcon('code')}</th>
+                                            <th className="p-4 sortable" onClick={() => handleSort('model')}>MODEL {getSortIcon('model')}</th>
+                                            <th className="p-4 sortable" onClick={() => handleSort('name')}>Tên hàng {getSortIcon('name')}</th>
+                                            <th className="p-4 text-center">Tồn</th>
+                                            <th className="p-4">HSD gần nhất</th>
+                                            <th className="p-4 text-center">Thao tác</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y">
+                                        {filteredAndSortedInventory.map((item, idx) => (
+                                            <tr key={item.id} className="hover:bg-blue-50">
+                                                <td className="p-4 text-center text-gray-400">{idx + 1}</td>
+                                                <td className="p-4 font-bold">{item.code}</td>
+                                                <td className="p-4 text-blue-700 font-semibold">{item.model}</td>
+                                                <td className="p-4">{item.name}</td>
+                                                <td className="p-4 text-center font-bold">{calculateTotalStock(item)}</td>
+                                                <td className="p-4 text-red-600">{getNearestExpiryDate(item) || '-'}</td>
+                                                <td className="p-4 text-center">
+                                                    <button onClick={() => setViewBatchesItem(item)} className="text-blue-600 mr-3"><i className="fa-solid fa-layer-group"></i></button>
+                                                    <button onClick={() => { setEditingItem(item); setProductForm(item); setIsProductModalOpen(true); }} className="text-gray-500 mr-3"><i className="fa-solid fa-pen"></i></button>
+                                                    <button onClick={() => confirm("Bạn có chắc muốn xóa hàng hóa này không?") && setInventory(inventory.filter(i => i.id !== item.id))} className="text-red-500"><i className="fa-solid fa-trash"></i></button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-sm">
+                                    <thead className="bg-gray-100 font-bold text-gray-600 uppercase">
+                                        <tr><th className="p-4">Ngày</th><th className="p-4">Mã phiếu</th><th className="p-4 text-center">Loại</th><th className="p-4">Đối tác</th><th className="p-4 text-right">Tổng tiền</th><th className="p-4 text-center">Hành động</th></tr>
+                                    </thead>
+                                    <tbody className="divide-y">
+                                        {invoices.filter(i => i.code.toLowerCase().includes(searchTerm.toLowerCase())).map(inv => (
+                                            <tr key={inv.id} className="hover:bg-gray-50">
+                                                <td className="p-4">{new Date(inv.date).toLocaleString()}</td>
+                                                <td className="p-4 font-bold">{inv.code}</td>
+                                                <td className="p-4 text-center"><span className={`px-2 py-1 rounded text-xs font-bold text-white ${inv.type === 'in' ? 'bg-green-500' : 'bg-orange-500'}`}>{inv.type === 'in' ? 'NHẬP' : 'XUẤT'}</span></td>
+                                                <td className="p-4">{inv.partner}</td>
+                                                <td className="p-4 text-right font-bold">{formatCurrency(inv.totalAmount, inv.currency)}</td>
+                                                <td className="p-4 text-center">
+                                                    <button onClick={() => setSelectedInvoice(inv)} className="text-blue-600 mr-3"><i className="fa-solid fa-eye"></i></button>
+                                                    <button onClick={() => confirm("Xóa lịch sử hóa đơn này không?") && setInvoices(invoices.filter(i => i.id !== inv.id))} className="text-red-500"><i className="fa-solid fa-trash"></i></button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* MODAL NHẬP/XUẤT */}
+                    {isBatchModalOpen && (
+                        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+                            <div className="bg-white rounded-lg p-6 w-full max-w-6xl max-h-full overflow-y-auto shadow-2xl">
+                                <h3 className="font-bold text-xl mb-4 text-blue-800">{batchType === 'in' ? 'Nhập kho hàng hóa' : 'Xuất kho hàng hóa'}</h3>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                                    <div><label className="text-xs font-bold block mb-1">Mã phiếu</label><input className="border w-full p-2 rounded text-sm" value={batchInfo.invoiceCode} onChange={e=>setBatchInfo({...batchInfo, invoiceCode: e.target.value})} /></div>
+                                    <div><label className="text-xs font-bold block mb-1">Đối tác (Doanh nghiệp)</label><input className="border w-full p-2 rounded text-sm" value={batchInfo.partner} onChange={e=>setBatchInfo({...batchInfo, partner: e.target.value})} /></div>
+                                    <div><label className="text-xs font-bold block mb-1">Loại tiền tệ</label>
+                                        <select className="border w-full p-2 rounded text-sm" value={batchInfo.currency} onChange={e=>setBatchInfo({...batchInfo, currency: e.target.value})}>
+                                            <option value="VND">VNĐ (₫)</option><option value="USD">USD ($)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div className="mb-4 relative">
+                                    <input className="border w-full p-2 pl-10 rounded text-sm" placeholder="Tìm REF hoặc MODEL hàng hóa..." value={batchSearchTerm} onChange={e=>setBatchSearchTerm(e.target.value)} />
+                                    <i className="fa-solid fa-search absolute left-3 top-3 text-gray-400"></i>
+                                    {batchSearchTerm && (
+                                        <div className="absolute w-full mt-1 bg-white border shadow-lg z-10 max-h-48 overflow-y-auto">
+                                            {inventory.filter(i => i.name.toLowerCase().includes(batchSearchTerm.toLowerCase()) || i.code.toLowerCase().includes(batchSearchTerm.toLowerCase()) || i.model.toLowerCase().includes(batchSearchTerm.toLowerCase())).map(i => (
+                                                <div key={i.id} className="p-2 hover:bg-gray-100 cursor-pointer text-sm" onClick={() => { addToBatchCart(i); setBatchSearchTerm(''); }}>
+                                                    <b>{i.model}</b> - {i.name} (Tồn: {calculateTotalStock(i)})
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                                <table className="w-full text-xs border-collapse mb-4">
+                                    <thead className="bg-gray-50 uppercase text-gray-500 font-bold">
+                                        <tr><th className="p-2 border">Hàng hóa</th><th className="p-2 border w-16">SL</th><th className="p-2 border w-24">Giá đơn vị</th><th className="p-2 border">Chi tiết LOT/SN</th><th className="p-2 border w-10"></th></tr>
+                                    </thead>
+                                    <tbody>
+                                        {batchCart.map((c, idx) => (
+                                            <tr key={idx}>
+                                                <td className="p-2 border"><b>{c.model}</b><br/>{c.name}</td>
+                                                <td className="p-2 border"><input type="number" className="w-full border p-1 rounded" value={c.quantity} onChange={e=>updateBatchItem(idx, 'quantity', e.target.value)} /></td>
+                                                <td className="p-2 border"><input type="number" className="w-full border p-1 rounded" value={c.transactionPrice} onChange={e=>updateBatchItem(idx, 'transactionPrice', e.target.value)} /></td>
+                                                <td className="p-2 border">
+                                                    {batchType === 'in' ? (
+                                                        <div className="grid grid-cols-2 gap-2">
+                                                            <input className="border p-1 rounded" placeholder="Số lô (LOT)..." value={c.batchName} onChange={e=>updateBatchItem(idx, 'batchName', e.target.value)} />
+                                                            <input className="border p-1 rounded" placeholder="Số seri (SN)..." value={c.sn} onChange={e=>updateBatchItem(idx, 'sn', e.target.value)} />
+                                                            <div className="flex gap-2 col-span-2">
+                                                                <input type="date" className="border p-1 rounded flex-grow" value={c.nsx} onChange={e=>updateBatchItem(idx, 'nsx', e.target.value)} />
+                                                                <input type="date" className="border p-1 rounded flex-grow" value={c.hsd} onChange={e=>updateBatchItem(idx, 'hsd', e.target.value)} />
+                                                            </div>
+                                                        </div>
+                                                    ) : <span className="text-gray-400 italic">Trừ theo hạn sử dụng (FEFO)</span>}
+                                                </td>
+                                                <td className="p-2 border text-center"><button onClick={() => setBatchCart(batchCart.filter((_, i) => i !== idx))} className="text-red-500"><i className="fa-solid fa-times"></i></button></td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                                <div className="flex justify-end gap-2">
+                                    <button onClick={() => setIsBatchModalOpen(false)} className="px-4 py-2 bg-gray-200 rounded text-sm">Hủy bỏ</button>
+                                    <button onClick={handleBatchSubmit} className="px-4 py-2 bg-blue-600 text-white rounded text-sm font-bold">Xác nhận nạp phiếu</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* MODAL XUẤT BÁO CÁO */}
+                    {isExportModalOpen && (
+                        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+                            <div className="bg-white rounded-lg p-6 w-full max-w-5xl shadow-2xl max-h-full overflow-hidden flex flex-col">
+                                <div className="flex justify-between items-center mb-4">
+                                    <h3 className="font-bold text-xl text-purple-800">Xuất báo cáo tồn kho</h3>
+                                    <button onClick={() => setIsExportModalOpen(false)} className="text-gray-400 hover:text-red-500"><i className="fa-solid fa-times text-xl"></i></button>
+                                </div>
+                                <div className="flex gap-2 mb-4">
+                                    <select className="border rounded px-3 py-2 text-sm bg-gray-50" value={exportCategoryFilter} onChange={e => setExportCategoryFilter(e.target.value)}>
+                                        <option value="">-- Tất cả danh mục --</option>
+                                        {categories.map((c, i) => <option key={i} value={c}>{c}</option>)}
+                                    </select>
+                                    <button onClick={() => setExportSelection({})} className="text-xs text-red-600 underline">Bỏ chọn hết</button>
+                                </div>
+                                <div className="overflow-y-auto flex-grow border rounded">
+                                    <table className="w-full text-left text-xs border-collapse">
+                                        <thead className="bg-gray-50 sticky top-0 font-bold uppercase text-gray-500">
+                                            <tr>
+                                                <th className="p-3 w-10 text-center"><input type="checkbox" onChange={toggleAllExportSelection} /></th>
+                                                <th className="p-3">Tên hàng</th>
+                                                <th className="p-3">REF / MODEL</th>
+                                                <th className="p-3">LOT</th>
+                                                <th className="p-3">HSD</th>
+                                                <th className="p-3 text-right">Tồn</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y">
+                                            {filteredExportItems.map(r => (
+                                                <tr key={`${r.id}_${r.batchDetails.id}`} className="hover:bg-purple-50">
+                                                    <td className="p-3 text-center"><input type="checkbox" checked={!!exportSelection[`${r.id}_${r.batchDetails.id}`]} onChange={() => toggleExportSelection(`${r.id}_${r.batchDetails.id}`)} /></td>
+                                                    <td className="p-3 font-semibold">{r.name}</td>
+                                                    <td className="p-3">{r.code} / {r.model}</td>
+                                                    <td className="p-3 text-blue-600 font-mono">{r.batchDetails.name || '-'}</td>
+                                                    <td className="p-3 text-red-500">{formatDateDisplay(r.batchDetails.hsd)}</td>
+                                                    <td className="p-3 text-right font-bold">{r.batchDetails.quantity}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div className="mt-4 flex justify-between items-center">
+                                    <span className="text-xs italic">Đã chọn: {Object.values(exportSelection).filter(v => v).length} lô hàng</span>
+                                    <button onClick={handleExportInventory} className="bg-purple-600 text-white px-6 py-2 rounded font-bold shadow hover:bg-purple-700">
+                                        <i className="fa-solid fa-file-word mr-2"></i> Xuất file Word (Gộp số lượng)
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* MODAL CHI TIẾT PHIẾU */}
+                    {selectedInvoice && (
+                        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+                            <div className="bg-white rounded-lg p-6 w-full max-w-3xl shadow-2xl max-h-full overflow-y-auto">
+                                <h3 className="font-bold text-xl mb-1 text-center uppercase">{selectedInvoice.type === 'in' ? 'Phiếu nhập kho' : 'Phiếu xuất kho'}</h3>
+                                <p className="text-center text-sm text-gray-500 mb-6">Số phiếu: {selectedInvoice.code}</p>
+                                <div className="mb-4 text-sm grid grid-cols-2 gap-2">
+                                    <p><b>Đối tác:</b> {selectedInvoice.partner}</p>
+                                    <p><b>Ngày lập:</b> {new Date(selectedInvoice.date).toLocaleString()}</p>
+                                    <p className="col-span-2"><b>Ghi chú:</b> {selectedInvoice.note || '-'}</p>
+                                </div>
+                                <div className="mb-4 p-3 bg-blue-50 rounded border text-xs grid grid-cols-3 gap-2">
+                                    <label><input type="checkbox" checked={invoiceExportOptions.model} onChange={() => setInvoiceExportOptions({...invoiceExportOptions, model: !invoiceExportOptions.model})} /> MODEL</label>
+                                    <label><input type="checkbox" checked={invoiceExportOptions.code} onChange={() => setInvoiceExportOptions({...invoiceExportOptions, code: !invoiceExportOptions.code})} /> REF</label>
+                                    <label><input type="checkbox" checked={invoiceExportOptions.batchName} onChange={() => setInvoiceExportOptions({...invoiceExportOptions, batchName: !invoiceExportOptions.batchName})} /> LOT</label>
+                                    <label><input type="checkbox" checked={invoiceExportOptions.sn} onChange={() => setInvoiceExportOptions({...invoiceExportOptions, sn: !invoiceExportOptions.sn})} /> SN</label>
+                                </div>
+                                <table className="w-full text-xs border-collapse mb-4">
+                                    <thead className="bg-gray-50 font-bold uppercase">
+                                        <tr><th className="p-2 border">Hàng hóa</th><th className="p-2 border text-center">SL</th><th className="p-2 border text-right">Giá</th><th className="p-2 border text-right">Tổng</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        {selectedInvoice.items.map((i, idx) => (
+                                            <tr key={idx}>
+                                                <td className="p-2 border"><b>{i.name}</b><br/><span className="text-gray-400 text-[10px]">LOT: {i.batchName||'-'} | SN: {i.sn||'-'}</span></td>
+                                                <td className="p-2 border text-center">{i.quantity}</td>
+                                                <td className="p-2 border text-right">{formatCurrency(i.price, selectedInvoice.currency)}</td>
+                                                <td className="p-2 border text-right font-bold">{formatCurrency(i.total, selectedInvoice.currency)}</td>
+                                            </tr>
+                                        ))}
+                                        <tr className="bg-gray-100 font-bold">
+                                            <td colSpan="3" className="p-2 border text-right">Tổng cộng:</td>
+                                            <td className="p-2 border text-right text-blue-700">{formatCurrency(selectedInvoice.totalAmount, selectedInvoice.currency)}</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                                <div className="flex justify-end gap-2">
+                                    <button onClick={() => setSelectedInvoice(null)} className="px-4 py-2 bg-gray-200 rounded text-sm">Đóng</button>
+                                    <button onClick={() => exportToWord(selectedInvoice, invoiceExportOptions)} className="px-4 py-2 bg-blue-600 text-white rounded text-sm font-bold shadow"><i className="fa-solid fa-file-word mr-2"></i> Xuất file Word</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* MODAL CHI TIẾT LÔ */}
+                    {viewBatchesItem && (
+                        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+                            <div className="bg-white rounded-lg p-6 w-full max-w-3xl shadow-2xl">
+                                <h3 className="font-bold text-lg mb-4 text-blue-800 uppercase">Chi tiết lô hàng: {viewBatchesItem.name}</h3>
+                                <table className="w-full text-xs border-collapse">
+                                    <thead className="bg-gray-100 font-bold uppercase">
+                                        <tr><th className="p-2 border">LOT</th><th className="p-2 border">SN</th><th className="p-2 border">HSD</th><th className="p-2 border text-right">SL</th><th className="p-2 border w-10"></th></tr>
+                                    </thead>
+                                    <tbody>
+                                        {viewBatchesItem.batches.map(b => (
+                                            <tr key={b.id}>
+                                                <td className="p-2 border font-mono">{b.name || '-'}</td>
+                                                <td className="p-2 border font-mono">{b.sn || '-'}</td>
+                                                <td className="p-2 border text-red-600">{formatDateDisplay(b.hsd)}</td>
+                                                <td className="p-2 border text-right font-bold">{b.quantity}</td>
+                                                <td className="p-2 border text-center">
+                                                    <button onClick={() => confirm("Bạn có chắc chắn muốn xóa lô này không?") && setInventory(inventory.map(i => i.id === viewBatchesItem.id ? {...i, batches: i.batches.filter(bb => bb.id !== b.id)} : i))} className="text-red-400"><i className="fa-solid fa-trash"></i></button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                                <button onClick={() => setViewBatchesItem(null)} className="mt-4 w-full py-2 bg-gray-100 rounded text-sm font-bold">Đóng</button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* MODAL THÊM HÀNG MỚI */}
+                    {isProductModalOpen && (
+                        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+                            <div className="bg-white rounded-lg p-6 w-full max-w-md shadow-2xl">
+                                <h3 className="font-bold text-lg mb-4">{editingItem ? 'Cập nhật hàng hóa' : 'Thêm hàng hóa mới'}</h3>
+                                <form onSubmit={handleProductSubmit} className="space-y-4">
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div><label className="text-xs font-bold block mb-1">REF (Mã hàng)</label><input className="border w-full p-2 rounded text-sm" value={productForm.code} onChange={e=>setProductForm({...productForm, code: e.target.value})} /></div>
+                                        <div><label className="text-xs font-bold block mb-1">MODEL</label><input className="border w-full p-2 rounded text-sm" value={productForm.model} onChange={e=>setProductForm({...productForm, model: e.target.value})} /></div>
+                                    </div>
+                                    <div><label className="text-xs font-bold block mb-1">Tên hàng hóa</label><input className="border w-full p-2 rounded text-sm" required value={productForm.name} onChange={e=>setProductForm({...productForm, name: e.target.value})} /></div>
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div><label className="text-xs font-bold block mb-1">Đơn vị tính (ĐVT)</label><input className="border w-full p-2 rounded text-sm" value={productForm.unit} onChange={e=>setProductForm({...productForm, unit: e.target.value})} /></div>
+                                        <div><label className="text-xs font-bold block mb-1">Định mức tồn</label><input type="number" className="border w-full p-2 rounded text-sm" value={productForm.minStock} onChange={e=>setProductForm({...productForm, minStock: e.target.value})} /></div>
+                                    </div>
+                                    <div><label className="text-xs font-bold block mb-1">Danh mục</label><input className="border w-full p-2 rounded text-sm" list="categories" value={productForm.category} onChange={e=>setProductForm({...productForm, category: e.target.value})} /><datalist id="categories">{categories.map((c,i)=><option key={i} value={c}/>)}</datalist></div>
+                                    <div className="flex justify-end gap-2 pt-4">
+                                        <button type="button" onClick={() => setIsProductModalOpen(false)} className="px-4 py-2 bg-gray-100 rounded text-sm">Hủy bỏ</button>
+                                        <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded text-sm font-bold shadow">Lưu dữ liệu</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<InventoryApp />);
+    </script>
+</body>
+</html>
